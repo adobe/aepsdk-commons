@@ -27,6 +27,11 @@ This document covers how to use the workflows in Commons, and explains their req
     - [Requirements](#requirements)
     - [Secrets required](#secrets-required-3)
     - [Makefile requirements](#makefile-requirements-3)
+  - [iOS SPM build and test (ios-spm-build-and-test.yml)](#ios-spm-build-and-test-ios-spm-build-and-testyml)
+    - [Inputs](#inputs-2)
+    - [Secrets required](#secrets-required-4)
+    - [Makefile requirements](#makefile-requirements-4)
+  - [iOS setup dependencies action (ios-setup-dependencies-action)](#ios-setup-dependencies-action-ios-setup-dependencies-action)
 
 ## General caller workflow tips
 
@@ -138,7 +143,14 @@ The Makefile in the caller repository must include the following rules:
 Pass the required secrets using `secrets: inherit` from the caller workflow.
 
 - `GITHUB_TOKEN`: Used to create a release on GitHub.  
-- `COCOAPODS_TRUNK_TOKEN`: Used to publish a pod to Cocoapods.  
+- `COCOAPODS_TRUNK_TOKEN`: Used to publish a pod to Cocoapods. Not needed when `pod-publish-extensions` is empty.  
+
+### SPM-only repos
+The workflow detects CocoaPods by looking for a `*.podspec` at the repo root. When there is none:
+- CocoaPods is not installed, and `pod repo update` and `make test-podspec` are skipped.
+- `pod-publish-extensions` must be `''`.
+- Versions for `release-dependency-frameworks` must be passed in `release-dependency-framework-versions` (ex: `"AEPRulesEngine 5.0.0"`), otherwise the job fails before building. In CocoaPods repos this input is optional and overrides `pod spec cat` per dependency.
+- Set `install-xcodegen: false` if the repo does not use XcodeGen.
 
 ### Makefile requirements  
 The Makefile in the caller repository must include the following rules:
@@ -147,7 +159,7 @@ The Makefile in the caller repository must include the following rules:
 - If `create-github-release` is `true`:
   - `make test-SPM-integration`  
     - Requires local `test-SPM.sh`
-  - `make test-podspec`  
+  - `make test-podspec` (only when a `*.podspec` exists at the repo root)  
     - Requires local `test-podspec.sh`
   - `make archive`  
   - `make zip`  
@@ -158,6 +170,8 @@ The GitHub release job will look for the `.xcframework.zip` files using the patt
 ## iOS build and test (ios-build-and-test.yml)
 
 ### Requirements
+For SPM-only repos (no `Podfile`, podspec or `Gemfile`), use [ios-spm-build-and-test.yml](#ios-spm-build-and-test-ios-spm-build-and-testyml) instead.
+
 In order for Xcode code coverage to be uploaded by Codecov, Makefile test rules run using this workflow **must not** override the default location using the `-resultBundlePath` flag (ex: `-resultBundlePath build/reports/iosUnitResults.xcresult`).
 
 The default base path that the Codecov action will look for test results on the GitHub Action runner is:
@@ -221,3 +235,86 @@ endif
 xcodebuild test -workspace $(PROJECT_NAME).xcworkspace -scheme "UnitTests" -destination $(IOS_DESTINATION) -enableCodeCoverage YES ADB_SKIP_LINT=YES
 
 ```
+
+## iOS SPM build and test (ios-spm-build-and-test.yml)
+
+Build and test workflow for Swift Package Manager only repos. It needs no `Gemfile`, `Podfile` or podspec. Every job is opt-in; test and build jobs run after `validate` when it is enabled, and on their own when it is not. Test jobs reuse `ios-custom-command-build-and-test.yml`, so the device/OS matrix, `IOS_DEVICE_NAME` / `IOS_VERSION` / `TVOS_DEVICE_NAME` / `TVOS_VERSION` and Codecov work as in [iOS build and test](#ios-build-and-test-ios-build-and-testyml).
+
+### Inputs
+
+| Input | Type | Default | Description |
+|---|---|---|---|
+| `runner-image` | string | `macos-15` | Runner for all jobs except `min-toolchain`. |
+| `xcode-version` | string | `''` | Xcode for all jobs except `min-toolchain`. Runner default when empty. |
+| `min-toolchain-runner-image` | string | `macos-14` | Runner for the `min-toolchain` job. Must provide `min-toolchain-xcode-version`. |
+| `min-toolchain-xcode-version` | string | `15.4` | Oldest supported Xcode, used by the `min-toolchain` job. |
+| `ios-device-names` | string | `["iPhone 18 Pro"]` | JSON array of iOS simulator names. |
+| `ios-versions` | string | `["27.0"]` | JSON array of iOS versions. |
+| `tvos-device-names` | string | `["Apple TV 4K (3rd generation)"]` | JSON array of tvOS simulator names. |
+| `tvos-versions` | string | `["27.0"]` | JSON array of tvOS versions. |
+| `run-validate` | boolean | `true` | Validate job. Test and build jobs wait for it when enabled. |
+| `run-api-check` | boolean | `false` | Add the API check to the validate job. No effect unless `run-validate` is true. |
+| `run-test-ios-unit` | boolean | `false` | iOS unit tests. |
+| `run-test-ios-functional` | boolean | `false` | iOS functional tests. |
+| `run-test-ios-integration` | boolean | `false` | iOS integration tests. |
+| `run-test-tvos-unit` | boolean | `false` | tvOS unit tests. |
+| `run-test-tvos-functional` | boolean | `false` | tvOS functional tests. |
+| `run-test-tvos-integration` | boolean | `false` | tvOS integration tests. |
+| `run-build-xcframework-spm-sample-apps` | boolean | `false` | XCFrameworks, SPM integration test and sample apps. |
+| `run-swift6` | boolean | `false` | Build in Swift 6 language mode and the Swift 6 consumer check. |
+| `run-min-toolchain` | boolean | `false` | Build the package with `min-toolchain-xcode-version`. |
+| `enable-codecov` | boolean | `false` | Upload coverage from `result-bundle-path` (needs `CODECOV_TOKEN`). |
+| `result-bundle-path` | string | `''` | Path to the xcresult bundle(s). Required for code coverage. |
+
+Example caller:
+
+```yaml
+jobs:
+  build-and-test:
+    name: "CI"
+    uses: adobe/aepsdk-commons/.github/workflows/ios-spm-build-and-test.yml@<gha-ios tag>
+    with:
+      runner-image: macos-26
+      xcode-version: '27.0'
+      run-test-ios-unit: true
+      run-test-ios-functional: true
+      run-test-tvos-unit: true
+      run-test-tvos-functional: true
+      run-build-xcframework-spm-sample-apps: true
+      run-swift6: true
+      run-min-toolchain: true
+      enable-codecov: true
+      result-bundle-path: build/reports
+    secrets: inherit
+```
+
+### Secrets required
+- `CODECOV_TOKEN`: Used by Codecov when `enable-codecov` is `true`.
+
+### Makefile requirements
+Only the rules for enabled flags are required.
+
+| Flag | Make targets required |
+|---|---|
+| `run-validate` | `lint`, `check-test-setup` |
+| `run-api-check` (with `run-validate`) | `api-check` |
+| `run-test-ios-unit` | `unit-test-ios` |
+| `run-test-ios-functional` | `functional-test-ios` |
+| `run-test-ios-integration` | `integration-test-ios` |
+| `run-test-tvos-unit` | `unit-test-tvos` |
+| `run-test-tvos-functional` | `functional-test-tvos` |
+| `run-test-tvos-integration` | `integration-test-tvos` |
+| `run-build-xcframework-spm-sample-apps` | `archive`, `test-SPM-integration`, `build-sample-apps` |
+| `run-swift6` | `build-swift6`, `test-swift6-consumer` |
+| `run-min-toolchain` | `build-min-toolchain` |
+
+Test targets receive `IOS_DEVICE_NAME`, `IOS_VERSION`, `TVOS_DEVICE_NAME` and `TVOS_VERSION` (see [iOS build and test](#ios-build-and-test-ios-build-and-testyml)).
+
+No `ci-pod-install` or `test-podspec` rule is needed.
+
+## iOS setup dependencies action (ios-setup-dependencies-action)
+
+Used by the iOS workflows above. Inputs: `xcode-version` (default `''`) and `install-xcodegen` (default `'true'`).
+- Gemfile cache and `bundle install` run only when a `Gemfile` exists at the repo root.
+- CocoaPods cache and `make ci-pod-install` run only when a `Podfile` exists at the repo root.
+- XcodeGen is installed unless `install-xcodegen` is `'false'`.

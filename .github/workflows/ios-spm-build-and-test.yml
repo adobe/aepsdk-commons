@@ -136,6 +136,10 @@ jobs:
           xcode-version: ${{ inputs.xcode-version }}
           install-xcodegen: 'false'
 
+      # SwiftLint used to come from CocoaPods; SPM-only repos run it from PATH.
+      - name: Install SwiftLint
+        run: brew list swiftlint || brew install swiftlint
+
       - name: Lint Source Code
         run: make lint
 
@@ -288,7 +292,7 @@ jobs:
         run: make test-swift6-consumer
 
   min-toolchain:
-    name: Build with Minimum Toolchain (Xcode ${{ inputs.min-toolchain-xcode-version }})
+    name: Build with Minimum Toolchain
     needs: validate
     if: ${{ always() && (needs.validate.result == 'success' || needs.validate.result == 'skipped') && inputs.run-min-toolchain }}
     runs-on: ${{ inputs.min-toolchain-runner-image }}

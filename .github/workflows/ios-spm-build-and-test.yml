@@ -104,7 +104,7 @@ on:
         description: 'Run `make archive`, `make test-SPM-integration` and `make build-sample-apps`.'
         type: boolean
         default: false
-      run-swift6:
+      run-build-swift6:
         description: 'Run `make build-swift6` and `make test-swift6-consumer`.'
         type: boolean
         default: false
@@ -266,10 +266,10 @@ jobs:
       - name: Build Sample Apps
         run: make build-sample-apps
 
-  swift6:
+  build-swift6:
     name: Swift 6 Language Mode
     needs: validate
-    if: ${{ always() && (needs.validate.result == 'success' || needs.validate.result == 'skipped') && inputs.run-swift6 }}
+    if: ${{ always() && (needs.validate.result == 'success' || needs.validate.result == 'skipped') && inputs.run-build-swift6 }}
     runs-on: ${{ inputs.runner-image }}
     steps:
       - name: Checkout Repository

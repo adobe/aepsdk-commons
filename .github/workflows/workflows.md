@@ -261,7 +261,7 @@ Build and test workflow for Swift Package Manager only repos. It needs no `Gemfi
 | `run-test-tvos-functional` | boolean | `false` | tvOS functional tests. |
 | `run-test-tvos-integration` | boolean | `false` | tvOS integration tests. |
 | `run-build-xcframework-spm-sample-apps` | boolean | `false` | XCFrameworks, SPM integration test and sample apps. |
-| `run-swift6` | boolean | `false` | Build in Swift 6 language mode and the Swift 6 consumer check. |
+| `run-build-swift6` | boolean | `false` | Build in Swift 6 language mode and the Swift 6 consumer check. |
 | `run-min-toolchain` | boolean | `false` | Build the package with `min-toolchain-xcode-version`. |
 | `enable-codecov` | boolean | `false` | Upload coverage from `result-bundle-path` (needs `CODECOV_TOKEN`). |
 | `result-bundle-path` | string | `''` | Path to the xcresult bundle(s). Required for code coverage. |
@@ -281,7 +281,7 @@ jobs:
       run-test-tvos-unit: true
       run-test-tvos-functional: true
       run-build-xcframework-spm-sample-apps: true
-      run-swift6: true
+      run-build-swift6: true
       run-min-toolchain: true
       enable-codecov: true
       result-bundle-path: build/reports
@@ -305,7 +305,7 @@ Only the rules for enabled flags are required.
 | `run-test-tvos-functional` | `functional-test-tvos` |
 | `run-test-tvos-integration` | `integration-test-tvos` |
 | `run-build-xcframework-spm-sample-apps` | `archive`, `test-SPM-integration`, `build-sample-apps` |
-| `run-swift6` | `build-swift6`, `test-swift6-consumer` |
+| `run-build-swift6` | `build-swift6`, `test-swift6-consumer` |
 | `run-min-toolchain` | `build-min-toolchain` |
 
 Test targets receive `IOS_DEVICE_NAME`, `IOS_VERSION`, `TVOS_DEVICE_NAME` and `TVOS_VERSION` (see [iOS build and test](#ios-build-and-test-ios-build-and-testyml)).

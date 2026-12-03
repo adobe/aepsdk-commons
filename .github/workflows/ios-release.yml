@@ -16,6 +16,12 @@ name: z(Reusable) Release (iOS)
 # - GITHUB_TOKEN: With the permission scope: `contents: write`. Required for creating a release on GitHub.
 # - COCOAPODS_TRUNK_TOKEN: Required for publishing a pod to Cocoapods.
 # These can be passed using the `secrets: inherit` option in the caller workflow file.
+#
+# SPM-only repos (no `*.podspec` at the repo root) are supported:
+# - CocoaPods install, `pod repo update` and `make test-podspec` are skipped when no `*.podspec` exists at the repo root.
+# - Versions for `release-dependency-frameworks` are read from `release-dependency-framework-versions`;
+#   if a dependency is not listed there, `pod spec cat` is used only when podspecs exist, otherwise the job fails.
+# - Set `install-xcodegen: false` to skip installing XcodeGen.
 
 on:
   workflow_call:
@@ -43,11 +49,24 @@ on:
         description: |
           **(Core-only parameter)**  
           A comma-separated list of extension frameworks to include as artifacts in the GitHub release.  
-          The versions will be fetched from CocoaPods.  
+          The version of each dependency is taken from `release-dependency-framework-versions` when listed there,
+          otherwise it is fetched from CocoaPods (`pod spec cat`, only when the repo has a `*.podspec` at its root).  
 
           **Format:** A comma-separated list of extensions.  
           **Syntax:** `"Dependency1, Dependency2"`  
           **Example:** `"AEPRulesEngine"`
+        type: string
+        required: false
+        default: ''
+
+      release-dependency-framework-versions:
+        description: |
+          (Optional) Versions for the frameworks listed in `release-dependency-frameworks`, used instead of
+          `pod spec cat`. Required for SPM-only repos (no `*.podspec` at the repo root).
+
+          **Format:** A comma-separated list of `<name> <version>` pairs.  
+          **Syntax:** `"Dependency1 1.2.3, Dependency2 4.5.6"`  
+          **Example:** `"AEPRulesEngine 5.0.0"`
         type: string
         required: false
         default: ''
@@ -114,10 +133,17 @@ on:
         type: string
         default: 'macos-15'
 
+      install-xcodegen:
+        description: |
+          Install XcodeGen with Homebrew. Set to false for repos that do not use XcodeGen.
+          Default is true.
+        type: boolean
+        default: true
+
 jobs:
   validate-versions:
     name: Validate Versions
-    uses: adobe/aepsdk-commons/.github/workflows/versions.yml@gha-ios-5.3.5
+    uses: adobe/aepsdk-commons/.github/workflows/versions.yml@ios-spm-support
     with:
       name: ${{ inputs.version-validation-name }}
       version: ${{ github.event.inputs.tag }}
@@ -145,15 +171,49 @@ jobs:
         xcodebuild -downloadPlatform iOS      
 
     - name: Install Cocoapods
+      if: ${{ hashFiles('*.podspec') != '' }}
       run: gem install cocoapods
 
     - name: Install XcodeGen
+      if: ${{ inputs.install-xcodegen }}
       run: brew install xcodegen
 
     - name: Pod repo update
-      if: ${{ inputs.create-github-release != '' }}
+      if: ${{ inputs.create-github-release != '' && hashFiles('*.podspec') != '' }}
       run: | 
         pod repo update
+
+    # The release step below uses continue-on-error, so a missing version is checked here to fail the job early.
+    - name: Check dependency framework versions (no podspec)
+      if: ${{ inputs.create-github-release != '' && inputs.release-dependency-frameworks != '' && hashFiles('*.podspec') == '' }}
+      env:
+        RELEASE_DEPENDENCY_FRAMEWORKS: ${{ inputs.release-dependency-frameworks }}
+        RELEASE_DEPENDENCY_FRAMEWORK_VERSIONS: ${{ inputs.release-dependency-framework-versions }}
+      run: |
+        set -eo pipefail
+        MISSING=""
+        IFS=',' read -ra DEPS <<< "${RELEASE_DEPENDENCY_FRAMEWORKS}"
+        for DEP in "${DEPS[@]}"; do
+          DEP=$(echo "$DEP" | xargs)
+          FOUND=""
+          IFS=',' read -ra DEP_VERSIONS <<< "${RELEASE_DEPENDENCY_FRAMEWORK_VERSIONS}"
+          for ENTRY in "${DEP_VERSIONS[@]}"; do
+            read -r ENTRY_NAME ENTRY_VERSION _ <<< "$ENTRY"
+            if [ "$ENTRY_NAME" = "$DEP" ] && [ -n "$ENTRY_VERSION" ]; then
+              FOUND="$ENTRY_VERSION"
+              break
+            fi
+          done
+          if [ -z "$FOUND" ]; then
+            MISSING="$MISSING $DEP"
+          else
+            echo "${DEP}: ${FOUND}"
+          fi
+        done
+        if [ -n "$MISSING" ]; then
+          echo "::error title=Missing dependency version::No version for:${MISSING}. This repo has no *.podspec, so add each one to 'release-dependency-framework-versions' (ex: \"AEPRulesEngine 5.0.0\")."
+          exit 1
+        fi
 
     - name: SPM integration test
       if: ${{ inputs.create-github-release != '' }}
@@ -163,7 +223,7 @@ jobs:
         make test-SPM-integration
 
     - name: Podspec file verification
-      if: ${{ inputs.create-github-release != '' }}
+      if: ${{ inputs.create-github-release != '' && hashFiles('*.podspec') != '' }}
       run: |
         set -eo pipefail
         echo podspec file verification starts:
@@ -182,6 +242,8 @@ jobs:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         CREATE_GITHUB_RELEASE: ${{ inputs.create-github-release }}
         RELEASE_DEPENDENCY_FRAMEWORKS: ${{ inputs.release-dependency-frameworks }}
+        RELEASE_DEPENDENCY_FRAMEWORK_VERSIONS: ${{ inputs.release-dependency-framework-versions }}
+        HAS_PODSPEC: ${{ hashFiles('*.podspec') != '' }}
         TAG: ${{ inputs.tag }}
       run: |
         set -eo pipefail
@@ -209,10 +271,27 @@ jobs:
             DEP=$(echo "$DEP" | xargs)
             echo "Processing dependency: $DEP"
 
-            # Fetch version from CocoaPods
-            echo "Fetching version for dependency ${DEP}..."
-            DEP_VERSION=$(pod spec cat "${DEP}" | jq -r '.version')
-            echo "Fetched version for ${DEP}: ${DEP_VERSION}"
+            # Use the version from RELEASE_DEPENDENCY_FRAMEWORK_VERSIONS if listed, otherwise fetch it from CocoaPods
+            DEP_VERSION=""
+            IFS=',' read -ra DEP_VERSIONS <<< "${RELEASE_DEPENDENCY_FRAMEWORK_VERSIONS}"
+            for ENTRY in "${DEP_VERSIONS[@]}"; do
+              read -r ENTRY_NAME ENTRY_VERSION _ <<< "$ENTRY"
+              if [ "$ENTRY_NAME" = "$DEP" ] && [ -n "$ENTRY_VERSION" ]; then
+                DEP_VERSION="$ENTRY_VERSION"
+                echo "Using provided version for ${DEP}: ${DEP_VERSION}"
+                break
+              fi
+            done
+
+            if [ -z "$DEP_VERSION" ]; then
+              if [ "$HAS_PODSPEC" != "true" ]; then
+                echo "::error title=Missing dependency version::No version for '${DEP}'. Add it to 'release-dependency-framework-versions' (ex: \"${DEP} 1.2.3\"); 'pod spec cat' is only used in repos with a *.podspec."
+                exit 1
+              fi
+              echo "Fetching version for dependency ${DEP}..."
+              DEP_VERSION=$(pod spec cat "${DEP}" | jq -r '.version')
+              echo "Fetched version for ${DEP}: ${DEP_VERSION}"
+            fi
 
             # Append the file argument to FILE_ARGS
             FILE_ARGS="$FILE_ARGS ./build/${DEP}.xcframework.zip#${DEP}-${DEP_VERSION}.xcframework.zip"

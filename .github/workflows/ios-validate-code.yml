@@ -14,18 +14,31 @@ name: z(Reusable) Validate Code (iOS)
 
 on:
   workflow_call:
+    inputs:
+      runner-image:
+        description: |
+          Choose which GitHub Actions image on which this workflow should run.
+          Default is 'macos-15'.
+        type: string
+        default: 'macos-15'
+      xcode-version:
+        description: "The version of Xcode to use. If not provided, the runner's default version will be used."
+        type: string
+        default: ''
 
 jobs:
   validate-code:
     name: Validate Code
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner-image }}
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4.2.2
 
       - name: Setup Dependencies
-        uses: adobe/aepsdk-commons/.github/actions/ios-setup-dependencies-action@gha-ios-5.3.5
+        uses: adobe/aepsdk-commons/.github/actions/ios-setup-dependencies-action@ios-spm-support
+        with:
+          xcode-version: ${{ inputs.xcode-version }}
 
       - name: Lint Source Code
         run: make lint

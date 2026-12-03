@@ -1,0 +1,310 @@
+#
+# Copyright 2026 Adobe. All rights reserved.
+# This file is licensed to you under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License. You may obtain a copy
+# of the License at http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software distributed under
+# the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR REPRESENTATIONS
+# OF ANY KIND, either express or implied. See the License for the specific language
+# governing permissions and limitations under the License.
+#
+
+name: z(Reusable) SPM Build and Test (iOS)
+
+# Build and test workflow for Swift Package Manager only repos (no Podfile, podspec or Gemfile required).
+# Every job is opt-in through its `run-*` input. Test jobs run after `validate` when it is enabled,
+# and run on their own when it is not.
+#
+# This workflow relies on the following secrets:
+# - CODECOV_TOKEN: Required when `enable-codecov` is true.
+# These can be passed using the `secrets: inherit` option in the caller workflow file.
+
+on:
+  workflow_call:
+    inputs:
+      runner-image:
+        description: |
+          Choose which GitHub Actions image on which this workflow should run.
+          Default is 'macos-15'.
+        type: string
+        default: 'macos-15'
+      xcode-version:
+        description: "The version of Xcode to use. If not provided, the runner's default version will be used."
+        type: string
+        default: ''
+      min-toolchain-runner-image:
+        description: |
+          The GitHub Actions image for the `run-min-toolchain` job. It must provide `min-toolchain-xcode-version`.
+          Default is 'macos-14' (the newer images do not ship Xcode 15.x).
+        type: string
+        default: 'macos-14'
+      min-toolchain-xcode-version:
+        description: 'The oldest supported Xcode version, used by the `run-min-toolchain` job.'
+        type: string
+        default: '15.4'
+      ios-device-names:
+        description: |
+          The iOS device names to use for testing. Must be formatted as a valid JSON array string.
+          Example: '["iPhone 18 Pro"]'
+        type: string
+        default: '["iPhone 18 Pro"]'
+      ios-versions:
+        description: |
+          The iOS versions to use for testing. Must be formatted as a valid JSON array string.
+          Example: '["27.0"]'
+        type: string
+        default: '["27.0"]'
+      tvos-device-names:
+        description: |
+          The tvOS device names to use for testing. Must be formatted as a valid JSON array string.
+          Example: '["Apple TV 4K (3rd generation)"]'
+        type: string
+        default: '["Apple TV 4K (3rd generation)"]'
+      tvos-versions:
+        description: |
+          The tvOS versions to use for testing. Must be formatted as a valid JSON array string.
+          Example: '["27.0"]'
+        type: string
+        default: '["27.0"]'
+      # Flags for which jobs to run
+      run-validate:
+        description: 'Run `make lint` and `make check-test-setup`. Test and build jobs wait for it when enabled.'
+        type: boolean
+        default: true
+      run-api-check:
+        description: 'Also run `make api-check` in the validate job. Has no effect unless `run-validate` is true.'
+        type: boolean
+        default: false
+      run-test-ios-unit:
+        description: 'Run `make unit-test-ios`.'
+        type: boolean
+        default: false
+      run-test-ios-functional:
+        description: 'Run `make functional-test-ios`.'
+        type: boolean
+        default: false
+      run-test-ios-integration:
+        description: 'Run `make integration-test-ios`.'
+        type: boolean
+        default: false
+      run-test-tvos-unit:
+        description: 'Run `make unit-test-tvos`.'
+        type: boolean
+        default: false
+      run-test-tvos-functional:
+        description: 'Run `make functional-test-tvos`.'
+        type: boolean
+        default: false
+      run-test-tvos-integration:
+        description: 'Run `make integration-test-tvos`.'
+        type: boolean
+        default: false
+      run-build-xcframework-spm-sample-apps:
+        description: 'Run `make archive`, `make test-SPM-integration` and `make build-sample-apps`.'
+        type: boolean
+        default: false
+      run-build-swift6:
+        description: 'Run `make build-swift6` and `make test-swift6-consumer`.'
+        type: boolean
+        default: false
+      run-min-toolchain:
+        description: 'Run `make build-min-toolchain` with `min-toolchain-xcode-version`.'
+        type: boolean
+        default: false
+      enable-codecov:
+        description: 'Enable Codecov for test coverage.'
+        type: boolean
+        default: false
+      result-bundle-path:
+        description: 'The path to the xcresult bundle. Required for code coverage.'
+        type: string
+        default: ''
+
+jobs:
+  validate:
+    name: Validate Code
+    if: inputs.run-validate
+    runs-on: ${{ inputs.runner-image }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4.2.2
+
+      - name: Setup Dependencies
+        uses: adobe/aepsdk-commons/.github/actions/ios-setup-dependencies-action@ios-spm-support
+        with:
+          xcode-version: ${{ inputs.xcode-version }}
+          install-xcodegen: 'false'
+
+      # SwiftLint used to come from CocoaPods; SPM-only repos run it from PATH.
+      - name: Install SwiftLint
+        run: brew list swiftlint || brew install swiftlint
+
+      - name: Lint Source Code
+        run: make lint
+
+      - name: Check Test Setup
+        run: make check-test-setup
+
+      - name: Check Public API
+        if: inputs.run-api-check
+        run: make api-check
+
+  test-ios-unit:
+    name: Unit Test (iOS)
+    needs: validate
+    if: ${{ always() && (needs.validate.result == 'success' || needs.validate.result == 'skipped') && inputs.run-test-ios-unit }}
+    uses: adobe/aepsdk-commons/.github/workflows/ios-custom-command-build-and-test.yml@ios-spm-support
+    with:
+      runner-image: ${{ inputs.runner-image }}
+      ios-device-names: ${{ inputs.ios-device-names }}
+      ios-versions: ${{ inputs.ios-versions }}
+      command: make unit-test-ios
+      enable-codecov: ${{ inputs.enable-codecov }}
+      codecov-flag: ios-unit-tests
+      result-bundle-path: ${{ inputs.result-bundle-path }}
+      xcode-version: ${{ inputs.xcode-version }}
+    secrets: inherit
+
+  test-ios-functional:
+    name: Functional Test (iOS)
+    needs: validate
+    if: ${{ always() && (needs.validate.result == 'success' || needs.validate.result == 'skipped') && inputs.run-test-ios-functional }}
+    uses: adobe/aepsdk-commons/.github/workflows/ios-custom-command-build-and-test.yml@ios-spm-support
+    with:
+      runner-image: ${{ inputs.runner-image }}
+      ios-device-names: ${{ inputs.ios-device-names }}
+      ios-versions: ${{ inputs.ios-versions }}
+      command: make functional-test-ios
+      enable-codecov: ${{ inputs.enable-codecov }}
+      codecov-flag: ios-functional-tests
+      result-bundle-path: ${{ inputs.result-bundle-path }}
+      xcode-version: ${{ inputs.xcode-version }}
+    secrets: inherit
+
+  test-ios-integration:
+    name: Integration Test (iOS)
+    needs: validate
+    if: ${{ always() && (needs.validate.result == 'success' || needs.validate.result == 'skipped') && inputs.run-test-ios-integration }}
+    uses: adobe/aepsdk-commons/.github/workflows/ios-custom-command-build-and-test.yml@ios-spm-support
+    with:
+      runner-image: ${{ inputs.runner-image }}
+      ios-device-names: ${{ inputs.ios-device-names }}
+      ios-versions: ${{ inputs.ios-versions }}
+      command: make integration-test-ios
+      enable-codecov: ${{ inputs.enable-codecov }}
+      codecov-flag: ios-integration-tests
+      result-bundle-path: ${{ inputs.result-bundle-path }}
+      xcode-version: ${{ inputs.xcode-version }}
+    secrets: inherit
+
+  test-tvos-unit:
+    name: Unit Test (tvOS)
+    needs: validate
+    if: ${{ always() && (needs.validate.result == 'success' || needs.validate.result == 'skipped') && inputs.run-test-tvos-unit }}
+    uses: adobe/aepsdk-commons/.github/workflows/ios-custom-command-build-and-test.yml@ios-spm-support
+    with:
+      runner-image: ${{ inputs.runner-image }}
+      tvos-device-names: ${{ inputs.tvos-device-names }}
+      tvos-versions: ${{ inputs.tvos-versions }}
+      command: make unit-test-tvos
+      enable-codecov: ${{ inputs.enable-codecov }}
+      codecov-flag: tvos-unit-tests
+      result-bundle-path: ${{ inputs.result-bundle-path }}
+      xcode-version: ${{ inputs.xcode-version }}
+    secrets: inherit
+
+  test-tvos-functional:
+    name: Functional Test (tvOS)
+    needs: validate
+    if: ${{ always() && (needs.validate.result == 'success' || needs.validate.result == 'skipped') && inputs.run-test-tvos-functional }}
+    uses: adobe/aepsdk-commons/.github/workflows/ios-custom-command-build-and-test.yml@ios-spm-support
+    with:
+      runner-image: ${{ inputs.runner-image }}
+      tvos-device-names: ${{ inputs.tvos-device-names }}
+      tvos-versions: ${{ inputs.tvos-versions }}
+      command: make functional-test-tvos
+      enable-codecov: ${{ inputs.enable-codecov }}
+      codecov-flag: tvos-functional-tests
+      result-bundle-path: ${{ inputs.result-bundle-path }}
+      xcode-version: ${{ inputs.xcode-version }}
+    secrets: inherit
+
+  test-tvos-integration:
+    name: Integration Test (tvOS)
+    needs: validate
+    if: ${{ always() && (needs.validate.result == 'success' || needs.validate.result == 'skipped') && inputs.run-test-tvos-integration }}
+    uses: adobe/aepsdk-commons/.github/workflows/ios-custom-command-build-and-test.yml@ios-spm-support
+    with:
+      runner-image: ${{ inputs.runner-image }}
+      tvos-device-names: ${{ inputs.tvos-device-names }}
+      tvos-versions: ${{ inputs.tvos-versions }}
+      command: make integration-test-tvos
+      enable-codecov: ${{ inputs.enable-codecov }}
+      codecov-flag: tvos-integration-tests
+      result-bundle-path: ${{ inputs.result-bundle-path }}
+      xcode-version: ${{ inputs.xcode-version }}
+    secrets: inherit
+
+  build-xcframework-spm-sample-apps:
+    name: Build XCFramework, SPM Integration and Sample Apps
+    needs: validate
+    if: ${{ always() && (needs.validate.result == 'success' || needs.validate.result == 'skipped') && inputs.run-build-xcframework-spm-sample-apps }}
+    runs-on: ${{ inputs.runner-image }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4.2.2
+
+      - name: Setup Dependencies
+        uses: adobe/aepsdk-commons/.github/actions/ios-setup-dependencies-action@ios-spm-support
+        with:
+          xcode-version: ${{ inputs.xcode-version }}
+          install-xcodegen: 'false'
+
+      - name: Build XCFramework
+        run: make archive
+
+      - name: SPM Integration Test
+        run: make test-SPM-integration
+
+      - name: Build Sample Apps
+        run: make build-sample-apps
+
+  build-swift6:
+    name: Swift 6 Language Mode
+    needs: validate
+    if: ${{ always() && (needs.validate.result == 'success' || needs.validate.result == 'skipped') && inputs.run-build-swift6 }}
+    runs-on: ${{ inputs.runner-image }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4.2.2
+
+      - name: Setup Dependencies
+        uses: adobe/aepsdk-commons/.github/actions/ios-setup-dependencies-action@ios-spm-support
+        with:
+          xcode-version: ${{ inputs.xcode-version }}
+          install-xcodegen: 'false'
+
+      - name: Build SDK in Swift 6 Language Mode
+        run: make build-swift6
+
+      - name: Swift 6 Consumer
+        run: make test-swift6-consumer
+
+  min-toolchain:
+    name: Build with Minimum Toolchain
+    needs: validate
+    if: ${{ always() && (needs.validate.result == 'success' || needs.validate.result == 'skipped') && inputs.run-min-toolchain }}
+    runs-on: ${{ inputs.min-toolchain-runner-image }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4.2.2
+
+      - name: Setup Dependencies
+        uses: adobe/aepsdk-commons/.github/actions/ios-setup-dependencies-action@ios-spm-support
+        with:
+          xcode-version: ${{ inputs.min-toolchain-xcode-version }}
+          install-xcodegen: 'false'
+
+      - name: Build Package with Minimum Toolchain
+        run: make build-min-toolchain

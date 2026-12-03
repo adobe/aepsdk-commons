@@ -11,13 +11,21 @@
 #
 
 name: Setup Dependencies (iOS)
-description: Checkout and install dependencies
+description: |
+  Install dependencies. Supports CocoaPods repos and SPM-only repos.
+  - Gemfile cache and `bundle install` run only when a `Gemfile` exists.
+  - CocoaPods cache and `make ci-pod-install` run only when a `Podfile` exists.
+  - XcodeGen is installed unless `install-xcodegen` is 'false'.
 
 inputs:
   xcode-version:
     description: "The version of Xcode to use. If not provided, the runner's default version will be used."
     type: string
     default: ''
+  install-xcodegen:
+    description: "Install XcodeGen with Homebrew. Set to 'false' for repos that do not use XcodeGen."
+    type: string
+    default: 'true'
 
 runs:
   using: "composite"
@@ -29,6 +37,7 @@ runs:
         xcode-version: ${{ inputs.xcode-version }}
 
     - name: Restore Gemfile cache
+      if: ${{ hashFiles('Gemfile') != '' }}
       id: cache-gems
       uses: actions/cache@v4.2.3
       with:
@@ -36,12 +45,14 @@ runs:
         key: gems-${{ runner.os }}-${{ hashFiles('**/Gemfile.lock') }}
 
     - name: Configure bundler path and verify Cocoapods version
+      if: ${{ hashFiles('Gemfile') != '' }}
       run: |
         bundle config set path 'vendor/bundle'
         bundle check || bundle install
       shell: bash
 
     - name: Restore CocoaPods cache
+      if: ${{ hashFiles('Podfile') != '' }}
       id: cache-pods
       uses: actions/cache@v4.2.3
       with:
@@ -54,9 +65,11 @@ runs:
           cocoapods-cache-v6
 
     - name: Install CocoaPods
+      if: ${{ hashFiles('Podfile') != '' }}
       run: make ci-pod-install
       shell: bash
 
     - name: Install XcodeGen
+      if: ${{ inputs.install-xcodegen != 'false' }}
       run: brew install xcodegen
       shell: bash
